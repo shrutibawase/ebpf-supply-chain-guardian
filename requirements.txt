@@ -1,0 +1,3 @@
+# Zero mandatory runtime dependencies beyond Python 3.11+ stdlib for core verification.
+# Optional rich CLI formatting:
+rich>=13.7.0
