@@ -12,6 +12,8 @@ from guardian.ebpf_policy import (
     TetragonPolicyCompiler,
     default_ebpf_rules,
 )
+from guardian.guardian_orchestrator import GuardianControlPlane
+from guardian.runtime_drift import ObservedProcess
 from guardian.sbom_analyzer import SBOMSupplyChainAnalyzer
 from guardian.slsa_verifier import SLSAProvenanceVerifier
 
@@ -249,12 +251,147 @@ def _print_human_summary(result: Dict[str, object]) -> None:
         print(json.dumps(result, indent=2))
 
 
+def run_control_plane_demo() -> Dict[str, object]:
+    """Run unified Cosign/Rekor, Kyverno policy compilation, drift detection, and audit ledger demo."""
+    plane = GuardianControlPlane()
+    digest = hashlib.sha256(b"ghcr.io/shrutibawase/payments-gateway:2.0.0").hexdigest()
+    image_ref = f"ghcr.io/shrutibawase/payments-gateway@sha256:{digest}"
+
+    bundle = plane.cosign_verifier.sign_keyless_bundle(
+        artifact_digest=digest,
+        subject_san="https://github.com/shrutibawase/payments-core/.github/workflows/release.yml@refs/tags/v2.0.0",
+    )
+    slsa_att = plane.slsa_verifier.attest_artifact(
+        image_name="ghcr.io/shrutibawase/payments-gateway",
+        sha256_digest=digest,
+        source_repo="https://github.com/shrutibawase/payments-core",
+        commit_sha="c" * 40,
+    )
+    sbom_doc = {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.5",
+        "components": [
+            {"name": "openssl", "version": "3.0.15", "licenses": [{"license": {"id": "Apache-2.0"}}]}
+        ],
+    }
+    review = {
+        "apiVersion": "admission.k8s.io/v1",
+        "kind": "AdmissionReview",
+        "request": {
+            "uid": "cp-adm-001",
+            "namespace": "prod",
+            "object": {
+                "metadata": {"name": "payments-gateway-0"},
+                "spec": {
+                    "securityContext": {"runAsNonRoot": True},
+                    "containers": [
+                        {
+                            "name": "gateway",
+                            "image": image_ref,
+                            "securityContext": {
+                                "runAsNonRoot": True,
+                                "privileged": False,
+                                "allowPrivilegeEscalation": False,
+                                "readOnlyRootFilesystem": True,
+                                "capabilities": {"drop": ["ALL"]},
+                            },
+                        }
+                    ],
+                },
+            },
+        },
+    }
+
+    admit_res = plane.admit_workload(
+        admission_review=review,
+        image_ref=image_ref,
+        image_digest=digest,
+        cosign_bundle=bundle,
+        slsa_attestation=slsa_att,
+        sbom_document=sbom_doc,
+    )
+
+    approved_bin_hash = hashlib.sha256(b"payments-gateway-elf-v2").hexdigest()
+    plane.drift_detector.register_baseline(digest, {"/app/payments-gateway": approved_bin_hash})
+
+    clean_proc = plane.inspect_runtime_telemetry(
+        ObservedProcess(
+            pod_name="payments-gateway-0",
+            namespace="prod",
+            image_digest=digest,
+            binary_path="/app/payments-gateway",
+            binary_sha256=approved_bin_hash,
+            pid=101,
+        )
+    )
+    drift_proc = plane.inspect_runtime_telemetry(
+        ObservedProcess(
+            pod_name="payments-gateway-0",
+            namespace="prod",
+            image_digest=digest,
+            binary_path="/tmp/dropper",
+            binary_sha256="deadbeef" * 8,
+            pid=422,
+        ),
+        syscall_event=RuntimeSyscallEvent(
+            event_id="cp-evt-01",
+            namespace="prod",
+            pod_name="payments-gateway-0",
+            binary="/tmp/dropper",
+            syscall="execve",
+            args=("/tmp/dropper",),
+        ),
+    )
+
+    manifests = plane.export_policy_manifests()
+    return {
+        "admission_allowed": admit_res["allowed"],
+        "cosign_verified": admit_res["cosign_verified"],
+        "rekor_log_index": admit_res["rekor_log_index"],
+        "clean_process_verdict": clean_proc["final_action"],
+        "drift_process_verdict": drift_proc["final_action"],
+        "drift_type": drift_proc["drift_type"],
+        "exported_crd_count": len(manifests),
+        "ledger_entries": len(plane.ledger.entries),
+        "ledger_chain_valid": plane.ledger.verify_chain(),
+    }
+
+
+def _print_control_plane_summary(result: Dict[str, object]) -> None:
+    if _HAS_RICH:
+        console = Console()
+        table = Table(title="Guardian Unified Control Plane — Cosign, Kyverno, Drift & Ledger")
+        table.add_column("Control", style="cyan")
+        table.add_column("Outcome", style="green")
+        table.add_row("Sigstore Cosign + Rekor", f"Verified={result['cosign_verified']} (Index #{result['rekor_log_index']})")
+        table.add_row("Workload Admission", f"Allowed={result['admission_allowed']}")
+        table.add_row("Container Drift Check", f"Clean={result['clean_process_verdict']} / Dropper={result['drift_process_verdict']} ({result['drift_type']})")
+        table.add_row("Policy CRD Export", f"{result['exported_crd_count']} Kyverno & Tetragon YAMLs")
+        table.add_row("Security Incident Ledger", f"{result['ledger_entries']} entries (Chain Valid={result['ledger_chain_valid']})")
+        console.print(table)
+    else:
+        print(json.dumps(result, indent=2))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="eBPF Runtime Security & Software Supply Chain Guardian CLI"
     )
+    parser.add_argument(
+        "--control-plane",
+        action="store_true",
+        help="Run unified Cosign/Rekor, Kyverno, drift detection, and audit ledger control-plane demo",
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON verification output")
     args = parser.parse_args()
+
+    if args.control_plane:
+        cp_result = run_control_plane_demo()
+        if args.json:
+            print(json.dumps(cp_result, indent=2))
+        else:
+            _print_control_plane_summary(cp_result)
+        return
 
     result = run_guardian_verification_demo()
     if args.json:
