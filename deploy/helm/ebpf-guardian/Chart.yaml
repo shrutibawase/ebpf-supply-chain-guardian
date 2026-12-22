@@ -1,0 +1,6 @@
+apiVersion: v2
+name: ebpf-guardian
+description: eBPF Kernel Runtime Security, SLSA L3 & CycloneDX SBOM Admission Guardian
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
