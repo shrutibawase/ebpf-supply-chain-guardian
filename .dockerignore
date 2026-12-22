@@ -1,0 +1,11 @@
+.git/
+__pycache__/
+*.pyc
+.venv/
+tests/
+docs/
+deploy/
+.github/
+README.md
+SECURITY.md
+CHANGELOG.md
