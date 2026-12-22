@@ -382,8 +382,24 @@ def main() -> None:
         action="store_true",
         help="Run unified Cosign/Rekor, Kyverno, drift detection, and audit ledger control-plane demo",
     )
+    parser.add_argument(
+        "--serve",
+        action="store_true",
+        help="Start HTTP Kubernetes AdmissionReview webhook & Prometheus /metrics server",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=9112,
+        help="Port for HTTP webhook & metrics server (default: 9112)",
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON verification output")
     args = parser.parse_args()
+
+    if args.serve:
+        from guardian.metrics_and_webhook_server import serve_guardian_http
+        serve_guardian_http(port=args.port)
+        return
 
     if args.control_plane:
         cp_result = run_control_plane_demo()
