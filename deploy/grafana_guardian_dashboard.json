@@ -1,0 +1,71 @@
+{
+  "uid": "ebpf-supply-chain-guardian-v1",
+  "title": "eBPF Supply Chain Guardian — Admission & Kernel Security Control Plane",
+  "tags": ["ebpf", "supply-chain", "slsa", "cosign", "kubernetes", "zero-trust"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Kubernetes Admission Decisions (Allow vs Deny)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum by (verdict) (rate(guardian_admission_decisions_total[5m]))",
+          "legendFormat": "{{verdict}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "eBPF Kernel Syscall Enforcement (SIGKILL / ALERT / ALLOW)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum by (action) (rate(guardian_ebpf_syscalls_total[5m]))",
+          "legendFormat": "{{action}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Container Binary Drift Detections",
+      "type": "stat",
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "expr": "guardian_drift_incidents_total",
+          "legendFormat": "Drift Incidents"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "CycloneDX SBOM Composite Risk Score",
+      "type": "gauge",
+      "gridPos": { "h": 6, "w": 8, "x": 8, "y": 8 },
+      "targets": [
+        {
+          "expr": "guardian_sbom_risk_score",
+          "legendFormat": "SBOM Risk"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "SHA-256 Security Ledger Integrity",
+      "type": "stat",
+      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 8 },
+      "targets": [
+        {
+          "expr": "guardian_ledger_chain_valid",
+          "legendFormat": "Chain Valid (1=OK)"
+        }
+      ]
+    }
+  ]
+}
